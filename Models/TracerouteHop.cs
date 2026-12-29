@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using OpenTrace.Infrastructure;
 
@@ -19,6 +20,7 @@ namespace OpenTrace.Models
         private double bestLatency = double.MaxValue;
         private double worstLatency;
         private double lastLatency;
+        private TracerouteResult latestResponderResult;
 
         public TracerouteHop(TracerouteResult hopData)
             : this(hopData.No)
@@ -39,12 +41,13 @@ namespace OpenTrace.Models
                 return;
 
             sentCount++;
-            lastLatency = 0;
-            if (result.IP != "*")
+            if (IsResponder(result))
             {
                 receivedCount++;
+                latestResponderResult = result;
+
                 double latency;
-                if (double.TryParse(result.Time, out latency))
+                if (TryParseFiniteDouble(result.Time, out latency) && latency >= 0)
                 {
                     lastLatency = latency;
                     latencySampleCount++;
@@ -56,8 +59,7 @@ namespace OpenTrace.Models
                 }
             }
 
-            if (!string.IsNullOrEmpty(result.Latitude) &&
-                !string.IsNullOrEmpty(result.Longitude))
+            if (HasValidLocation(result))
             {
                 LatestLocatedResult = result;
             }
@@ -82,9 +84,11 @@ namespace OpenTrace.Models
                 List<String> uniqueIPs = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueIPs.Contains(hop.IP) && hop.IP != "*")
+                    if (IsResponder(hop) && !uniqueIPs.Contains(hop.IP))
                         uniqueIPs.Add(hop.IP);
                 }
+                if (uniqueIPs.Count == 0 && latestResponderResult != null)
+                    uniqueIPs.Add(latestResponderResult.IP);
                 if (uniqueIPs.Count == 0) uniqueIPs.Add("*");
                 return String.Join(Environment.NewLine, uniqueIPs);
             }
@@ -99,9 +103,9 @@ namespace OpenTrace.Models
                     {
                         if (d.Time == "*") return "*";
                         double timeValue;
-                        if (double.TryParse(d.Time, out timeValue))
+                        if (TryParseFiniteDouble(d.Time, out timeValue))
                         {
-                            return Math.Round(timeValue).ToString();
+                            return Math.Round(timeValue).ToString(CultureInfo.InvariantCulture);
                         }
                         return d.Time; // Return original string if parsing fails
                     });
@@ -120,9 +124,11 @@ namespace OpenTrace.Models
                 List<String> uniqueGeo = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueGeo.Contains(hop.Geolocation) && hop.IP != "*")
+                    if (IsResponder(hop) && !uniqueGeo.Contains(hop.Geolocation))
                         uniqueGeo.Add(hop.Geolocation);
                 }
+                if (uniqueGeo.Count == 0 && latestResponderResult != null)
+                    uniqueGeo.Add(latestResponderResult.Geolocation ?? "");
                 return String.Join(Environment.NewLine, uniqueGeo);
             }
         }
@@ -133,9 +139,11 @@ namespace OpenTrace.Models
                 List<String> uniqueOrg = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueOrg.Contains(hop.Organization) && hop.IP != "*")
+                    if (IsResponder(hop) && !uniqueOrg.Contains(hop.Organization))
                         uniqueOrg.Add(hop.Organization);
                 }
+                if (uniqueOrg.Count == 0 && latestResponderResult != null)
+                    uniqueOrg.Add(latestResponderResult.Organization ?? "");
                 return String.Join(Environment.NewLine, uniqueOrg);
             }
         }
@@ -147,9 +155,15 @@ namespace OpenTrace.Models
                 List<String> uniqueGeoAndOrg = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueGeoAndOrg.Contains(hop.Geolocation + " " + hop.Organization) && hop.IP != "*")
-                        uniqueGeoAndOrg.Add(hop.Geolocation + " " + hop.Organization);
+                    if (IsResponder(hop))
+                    {
+                        string combined = hop.Geolocation + " " + hop.Organization;
+                        if (!uniqueGeoAndOrg.Contains(combined))
+                            uniqueGeoAndOrg.Add(combined);
+                    }
                 }
+                if (uniqueGeoAndOrg.Count == 0 && latestResponderResult != null)
+                    uniqueGeoAndOrg.Add(latestResponderResult.Geolocation + " " + latestResponderResult.Organization);
                 return String.Join(Environment.NewLine, uniqueGeoAndOrg);
             }
         }
@@ -160,9 +174,11 @@ namespace OpenTrace.Models
                 List<String> uniqueHostname = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueHostname.Contains(hop.Hostname) && hop.Hostname != "" && hop.IP != "*")
+                    if (IsResponder(hop) && !string.IsNullOrEmpty(hop.Hostname) && !uniqueHostname.Contains(hop.Hostname))
                         uniqueHostname.Add(hop.Hostname);
                 }
+                if (uniqueHostname.Count == 0 && latestResponderResult != null && !string.IsNullOrEmpty(latestResponderResult.Hostname))
+                    uniqueHostname.Add(latestResponderResult.Hostname);
                 return String.Join(Environment.NewLine, uniqueHostname);
             }
         }
@@ -173,9 +189,11 @@ namespace OpenTrace.Models
                 List<String> uniqueAS = new List<string>();
                 foreach (TracerouteResult hop in HopData)
                 {
-                    if (!uniqueAS.Contains(hop.AS) && hop.AS != "" && hop.IP != "*")
+                    if (IsResponder(hop) && !string.IsNullOrEmpty(hop.AS) && !uniqueAS.Contains(hop.AS))
                         uniqueAS.Add(hop.AS);
                 }
+                if (uniqueAS.Count == 0 && latestResponderResult != null && !string.IsNullOrEmpty(latestResponderResult.AS))
+                    uniqueAS.Add(latestResponderResult.AS);
                 return String.Join(Environment.NewLine, uniqueAS);
             }
         }
@@ -245,6 +263,32 @@ namespace OpenTrace.Models
             }
         }
         public List<TracerouteResult> HopData { get; }
+
+        private static bool IsResponder(TracerouteResult result)
+        {
+            return result != null && !string.IsNullOrEmpty(result.IP) && result.IP != "*";
+        }
+
+        private static bool TryParseFiniteDouble(string value, out double parsed)
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) &&
+                !double.IsNaN(parsed) &&
+                !double.IsInfinity(parsed);
+        }
+
+        internal static bool HasValidLocation(TracerouteResult result)
+        {
+            if (result == null)
+                return false;
+
+            double latitude;
+            double longitude;
+            return TryParseFiniteDouble(result.Latitude, out latitude) &&
+                TryParseFiniteDouble(result.Longitude, out longitude) &&
+                !(latitude == 0 && longitude == 0) &&
+                latitude >= -90 && latitude <= 90 &&
+                longitude >= -180 && longitude <= 180;
+        }
 
     }
 }
