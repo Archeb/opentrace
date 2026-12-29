@@ -23,7 +23,7 @@ namespace OpenTrace.Infrastructure
         public static string port { get; set; }
 
         [Setting(Name = "parallel_request", Default = "")]
-        public static string parallel_request { get; set; }
+        public static string parallel_requests { get; set; }
 
         [Setting(Name = "max_hops", Default = "")]
         public static string max_hops { get; set; }
@@ -36,6 +36,9 @@ namespace OpenTrace.Infrastructure
 
         [Setting(Name = "ttl_time", Default = "")]
         public static string ttl_time { get; set; }
+
+        [Setting(Name = "mtr_interval", Default = "")]
+        public static string mtr_interval { get; set; }
 
         [Setting(Name = "source", Default = "")]
         public static string source { get; set; }

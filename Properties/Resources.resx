@@ -390,6 +390,10 @@ For offline databases, see NextTrace docs.</value>
     <value>Packet Group Interval</value>
     <comment>--ttl-time</comment>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>MTR Interval (ms)</value>
+    <comment>--mtr --ttl-time</comment>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>Packet Interval</value>
     <comment>--send-time</comment>

@@ -390,6 +390,10 @@ sudo chmod +sx /路徑/至/nexttrace
     <value>封包群組間隔</value>
     <comment>--ttl-time</comment>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>MTR 探測間隔 (ms)</value>
+    <comment>--mtr --ttl-time</comment>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>封包間隔</value>
     <comment>--send-time</comment>

@@ -389,6 +389,9 @@ sudo chmod +sx /path/to/nexttrace
   <data name="PACKET_GROUP_INTERVAL" xml:space="preserve">
     <value>パケットグループの間隔</value>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>MTR 送信間隔 (ms)</value>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>パケットの間隔</value>
   </data>

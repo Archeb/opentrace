@@ -1,12 +1,16 @@
 using Eto.Drawing;
 using Eto.Forms;
+using Microsoft.Web.WebView2.Core;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Resources = OpenTrace.Properties.Resources;
 using OpenTrace.Services;
 using OpenTrace.Infrastructure;
 using OpenTrace.UI.Dialogs;
-using System.Runtime.InteropServices;
 
 namespace OpenTrace.UI
 {
@@ -31,10 +35,75 @@ namespace OpenTrace.UI
         {
             // 保存当前状态
             string currentHostText = HostInputBox?.Text ?? "";
+            string currentDnsResolverKey = dnsResolverSelection?.SelectedKey;
+            bool currentMtrChecked = MTRMode?.Checked ?? false;
+            bool isRunning = CurrentInstance != null;
+            bool wasResolvedIPVisible = ResolvedIPSelection?.Visible ?? false;
+            bool savedAutomaticResolvedIP = automaticResolvedIPSelection;
+            string savedPendingResolvedIP = pendingResolvedIP;
+            var savedResolvedIPs = new List<string>();
+            string savedSelectedResolvedIPKey = null;
+            if (ResolvedIPSelection != null && ResolvedIPSelection.Items.Count > 1)
+            {
+                for (int i = 1; i < ResolvedIPSelection.Items.Count; i++)
+                {
+                    string itemKey = ResolvedIPSelection.Items[i].Key;
+                    string itemText = ResolvedIPSelection.Items[i].Text;
+                    string ipValue = !string.IsNullOrEmpty(itemKey) ? itemKey : itemText;
+                    if (!string.IsNullOrEmpty(ipValue))
+                    {
+                        savedResolvedIPs.Add(ipValue);
+                    }
+                }
+
+                if (ResolvedIPSelection.SelectedIndex > 0)
+                {
+                    savedSelectedResolvedIPKey = ResolvedIPSelection.SelectedKey;
+                }
+            }
+
+            Control oldContent = Content;
+            GridView oldGridView = tracerouteGridView;
+            WebView oldMapWebView = mapWebView;
 
             // 清除旧内容
             if (Menu != null) Menu.Items.Clear();
+
+            if (oldGridView != null)
+            {
+                oldGridView.MouseUp -= Dragging_MouseUp;
+                oldGridView.SelectedRowsChanged -= TracerouteGridView_SelectedRowsChanged;
+                oldGridView.DataStore = null;
+            }
+
             Content = null;
+            tracerouteGridView = null;
+            mapWebView = null;
+            hasLinuxDefaultMapUserAgent = false;
+            linuxDefaultMapUserAgent = null;
+
+            if (oldMapWebView != null && !oldMapWebView.IsDisposed)
+            {
+                try
+                {
+                    oldMapWebView.Stop();
+                    oldMapWebView.Dispose();
+                }
+                catch
+                {
+                }
+            }
+
+            if (oldContent != null && !oldContent.IsDisposed)
+            {
+                try
+                {
+                    oldContent.Dispose();
+                }
+                catch
+                {
+                }
+            }
 
             Title = Resources.APPTITLE + " v" + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
             MinimumSize = new Size(900, 600);
@@ -55,10 +124,80 @@ namespace OpenTrace.UI
             CreateMenuBar();
 
             // 创建控件
-            CreateControls();
+            CreateControls(IsInitialize);
 
             // 恢复状态
-            if (HostInputBox != null) HostInputBox.Text = currentHostText;
+            if (HostInputBox != null)
+            {
+                updatingTraceHistory = true;
+                try
+                {
+                    HostInputBox.Text = currentHostText;
+                }
+                finally
+                {
+                    updatingTraceHistory = false;
+                }
+            }
+
+            bool dnsResolverChanged = !IsInitialize &&
+                !string.IsNullOrEmpty(currentDnsResolverKey) &&
+                !string.Equals(currentDnsResolverKey, dnsResolverSelection?.SelectedKey, StringComparison.Ordinal);
+
+            if (dnsResolverChanged)
+            {
+                automaticResolvedIPSelection = false;
+                pendingResolvedIP = null;
+                UserSettings.selectedDnsResolver = dnsResolverSelection?.SelectedKey ?? "system";
+                UserSettings.SaveSettings();
+            }
+            else if (ResolvedIPSelection != null && wasResolvedIPVisible && savedResolvedIPs.Count > 0)
+            {
+                updatingResolvedIPSelection = true;
+                try
+                {
+                    ResolvedIPSelection.Items.Clear();
+                    ResolvedIPSelection.Items.Add(Resources.SELECT_IP_DROPDOWN);
+                    foreach (string resolvedIP in savedResolvedIPs)
+                    {
+                        ResolvedIPSelection.Items.Add(resolvedIP);
+                    }
+
+                    ResolvedIPSelection.SelectedIndex = 0;
+                    if (!string.IsNullOrEmpty(savedSelectedResolvedIPKey))
+                    {
+                        int selectedIdx = savedResolvedIPs.FindIndex(ip =>
+                            string.Equals(ip, savedSelectedResolvedIPKey, StringComparison.Ordinal));
+                        if (selectedIdx >= 0)
+                        {
+                            ResolvedIPSelection.SelectedIndex = selectedIdx + 1;
+                        }
+                    }
+
+                    ResolvedIPSelection.Visible = true;
+                    automaticResolvedIPSelection = savedAutomaticResolvedIP;
+                    pendingResolvedIP = savedPendingResolvedIP;
+                }
+                finally
+                {
+                    updatingResolvedIPSelection = false;
+                }
+            }
+
+            if (MTRMode != null)
+            {
+                MTRMode.CheckedChanged -= MTRMode_CheckedChanged;
+                MTRMode.Checked = currentMtrChecked;
+                MTRMode.CheckedChanged += MTRMode_CheckedChanged;
+            }
+            if (currentMtrChecked)
+            {
+                AddGridColumnsMTR();
+            }
+            if (startTracerouteButton != null && isRunning)
+            {
+                startTracerouteButton.Text = Resources.STOP;
+            }
 
             // 创建布局
             CreateLayout();
@@ -76,12 +215,12 @@ namespace OpenTrace.UI
         /// </summary>
         public void UpdateLanguage(string culture)
         {
-            if (UserSettings.language != culture)
+            if (!string.Equals(UserSettings.language ?? "", culture ?? "", StringComparison.Ordinal))
             {
-                UserSettings.language = culture;
+                UserSettings.language = culture ?? "";
                 UserSettings.SaveSettings();
 
-                System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo(culture);
+                ApplyUICulture(UserSettings.language);
 
                 BuildUI();
             }
@@ -99,7 +238,13 @@ namespace OpenTrace.UI
             };
 
             var quitCommand = new Command { MenuText = Resources.QUIT, Shortcut = Application.Instance.CommonModifier | Keys.Q };
-            quitCommand.Executed += (sender, e) => Application.Instance.Quit();
+            quitCommand.Executed += (sender, e) =>
+            {
+                pendingResolvedIP = null;
+                tracerouteResultTimer?.Stop();
+                StopTraceroute();
+                Application.Instance.Quit();
+            };
 
             var OTHomePageCommand = new Command { MenuText = "OpenTrace " + Resources.HOMEPAGE };
             OTHomePageCommand.Executed += (sender, e) => Process.Start(new ProcessStartInfo("https://opentrace.app") { UseShellExecute = true });
@@ -116,16 +261,21 @@ namespace OpenTrace.UI
             var preferenceCommand = new Command { MenuText = Resources.PREFERENCES, Shortcut = Application.Instance.CommonModifier | Keys.Comma };
             preferenceCommand.Executed += (sender, e) =>
             {
-                // 保存当前地图提供商设置，用于检测变化
+                // 保存当前设置，用于检测变化
                 var oldMapProvider = UserSettings.mapProvider;
                 var oldLanguage = UserSettings.language;
+                var oldColorTheme = UserSettings.colorTheme;
+                var oldHideMapPopup = UserSettings.hideMapPopup;
 
-                new PreferencesDialog().ShowModal(this);
+                using (var dialog = new PreferencesDialog())
+                {
+                    dialog.ShowModal(this);
+                }
 
                 // 检查语言是否变化
-                if (oldLanguage != UserSettings.language)
+                if (!string.Equals(oldLanguage ?? "", UserSettings.language ?? "", StringComparison.Ordinal))
                 {
-                    System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo(UserSettings.language);
+                    ApplyUICulture(UserSettings.language);
                     BuildUI();
                     return;
                 }
@@ -135,10 +285,14 @@ namespace OpenTrace.UI
                 // 刷新grid高度大小
                 MainForm_SizeChanged(sender, e);
 
-                // 检查地图提供商是否发生变化，如果变化则重新加载地图
+                // 检查地图设置是否发生变化
                 if (oldMapProvider != UserSettings.mapProvider)
                 {
                     LoadMapProvider();
+                }
+                else if (oldColorTheme != UserSettings.colorTheme || oldHideMapPopup != UserSettings.hideMapPopup)
+                {
+                    ResetMap();
                 }
             };
 
@@ -242,14 +396,14 @@ namespace OpenTrace.UI
         /// <summary>
         /// 创建所有控件
         /// </summary>
-        private void CreateControls()
+        private void CreateControls(bool isInitialize)
         {
             // 主机输入框
             HostInputBox = new ComboBox { Text = "" };
             HostInputBox.KeyDown += HostInputBox_KeyDown;
             HostInputBox.KeyUp += HostInputBox_KeyUp;
             HostInputBox.TextChanged += resolveParamChanged;
-            if (UserSettings.traceHistory != null || UserSettings.traceHistory != "")
+            if (!string.IsNullOrEmpty(UserSettings.traceHistory))
             {
                 foreach (string item in UserSettings.traceHistory.Split('\n'))
                 {
@@ -276,7 +430,7 @@ namespace OpenTrace.UI
             CreateProtocolSelection();
 
             // 数据提供商选择框
-            CreateDataProviderSelection();
+            CreateDataProviderSelection(isInitialize);
 
             // DNS 解析器选择框
             CreateDnsResolverSelection();
@@ -306,6 +460,10 @@ namespace OpenTrace.UI
                 protocolSelection.Items.Add(new ListItem { Text = "TCP", Key = "-T" });
                 protocolSelection.Items.Add(new ListItem { Text = "UDP", Key = "-U" });
                 protocolSelection.SelectedKey = UserSettings.selectedProtocol;
+                if (protocolSelection.SelectedIndex < 0 && protocolSelection.Items.Count > 0)
+                {
+                    protocolSelection.SelectedIndex = 0;
+                }
             }
             else
             {
@@ -330,7 +488,7 @@ namespace OpenTrace.UI
 
             protocolSelection.SelectedKeyChanged += (sender, e) =>
             {
-                UserSettings.selectedProtocol = protocolSelection.SelectedKey;
+                UserSettings.selectedProtocol = protocolSelection.SelectedKey ?? "";
                 UserSettings.SaveSettings();
             };
         }
@@ -338,7 +496,7 @@ namespace OpenTrace.UI
         /// <summary>
         /// 创建数据提供商选择下拉框
         /// </summary>
-        private void CreateDataProviderSelection()
+        private void CreateDataProviderSelection(bool isInitialize)
         {
             dataProviderSelection = new DropDown
             {
@@ -358,13 +516,20 @@ namespace OpenTrace.UI
             if (UserSettings.enable_ipinfolocal == true) dataProviderSelection.Items.Add(new ListItem { Text = "IPInfoLocal", Key = "--data-provider IPInfoLocal" });
 
             dataProviderSelection.SelectedKey = UserSettings.selectedDataProvider;
+            if (dataProviderSelection.SelectedIndex < 0 && dataProviderSelection.Items.Count > 0)
+            {
+                dataProviderSelection.SelectedIndex = 0;
+            }
             dataProviderSelection.SelectedKeyChanged += (sender, e) =>
             {
-                UserSettings.selectedDataProvider = dataProviderSelection.SelectedKey;
+                UserSettings.selectedDataProvider = dataProviderSelection.SelectedKey ?? "";
                 UserSettings.SaveSettings();
             };
 
-            if (UserSettings.localDBPath != "") IPDBLoader.Load();
+            if (isInitialize && !string.IsNullOrEmpty(UserSettings.localDBPath))
+            {
+                IPDBLoader.Load();
+            }
         }
 
         /// <summary>
@@ -374,11 +539,19 @@ namespace OpenTrace.UI
         {
             dnsResolverSelection = new DropDown();
             dnsResolverSelection.SelectedKeyChanged += resolveParamChanged;
-            LoadDNSResolvers();
-            dnsResolverSelection.SelectedKey = UserSettings.selectedDnsResolver;
+            LoadDNSResolvers(UserSettings.selectedDnsResolver ?? "system");
+            if (dnsResolverSelection.SelectedIndex < 0 && dnsResolverSelection.Items.Count > 0)
+            {
+                dnsResolverSelection.SelectedIndex = 0;
+            }
             dnsResolverSelection.SelectedKeyChanged += (sender, e) =>
             {
-                UserSettings.selectedDnsResolver = dnsResolverSelection.SelectedKey;
+                if (updatingDnsResolvers)
+                {
+                    return;
+                }
+
+                UserSettings.selectedDnsResolver = dnsResolverSelection.SelectedKey ?? "system";
                 UserSettings.SaveSettings();
             };
         }
@@ -410,26 +583,38 @@ namespace OpenTrace.UI
 
             copyIPCommand.Executed += (sender, e) =>
             {
+                int selectedRow = tracerouteGridView.SelectedRow;
+                if (selectedRow < 0 || selectedRow >= tracerouteResultCollection.Count)
+                {
+                    return;
+                }
+
                 clipboard.Clear();
-                clipboard.Text = tracerouteResultCollection[tracerouteGridView.SelectedRow].IP;
+                clipboard.Text = tracerouteResultCollection[selectedRow].IP;
             };
             copyGeolocationCommand.Executed += (sender, e) =>
             {
-                if (UserSettings.combineGeoOrg)
+                int selectedRow = tracerouteGridView.SelectedRow;
+                if (selectedRow < 0 || selectedRow >= tracerouteResultCollection.Count)
                 {
-                    clipboard.Clear();
-                    clipboard.Text = tracerouteResultCollection[tracerouteGridView.SelectedRow].GeolocationAndOrganization;
+                    return;
                 }
-                else
-                {
-                    clipboard.Clear();
-                    clipboard.Text = tracerouteResultCollection[tracerouteGridView.SelectedRow].Geolocation;
-                }
+
+                clipboard.Clear();
+                clipboard.Text = UserSettings.combineGeoOrg
+                    ? tracerouteResultCollection[selectedRow].GeolocationAndOrganization
+                    : tracerouteResultCollection[selectedRow].Geolocation;
             };
             copyHostnameCommand.Executed += (sender, e) =>
             {
+                int selectedRow = tracerouteGridView.SelectedRow;
+                if (selectedRow < 0 || selectedRow >= tracerouteResultCollection.Count)
+                {
+                    return;
+                }
+
                 clipboard.Clear();
-                clipboard.Text = tracerouteResultCollection[tracerouteGridView.SelectedRow].Hostname;
+                clipboard.Text = tracerouteResultCollection[selectedRow].Hostname;
             };
             copyAllResultsCommand.Executed += (sender, e) =>
             {
@@ -444,13 +629,45 @@ namespace OpenTrace.UI
         /// </summary>
         private void CreateMapWebView()
         {
-            mapWebView = new WebView();
-            mapWebView.Url = new Uri("about:blank");
-            LoadMapProvider();
-            mapWebView.DocumentLoaded += (sender, e) =>
+            var webView = new WebView();
+            mapWebView = webView;
+            hasLinuxDefaultMapUserAgent = false;
+            linuxDefaultMapUserAgent = null;
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
+                ConfigureWindowsMapWebView2(webView);
+            }
+
+            webView.DocumentLoaded += (sender, e) =>
+            {
+                if (!ReferenceEquals(mapWebView, webView) ||
+                    IsDisposed ||
+                    webView.IsDisposed ||
+                    !IsDocumentLoadedForCurrentMapProvider(e?.Uri))
+                {
+                    return;
+                }
+
                 ResetMap();
             };
+            LoadMapProvider();
+        }
+
+        private static bool IsDocumentLoadedForCurrentMapProvider(Uri loadedUri)
+        {
+            switch (UserSettings.mapProvider)
+            {
+                case "baidu":
+                    return loadedUri != null &&
+                           string.Equals(loadedUri.Host, "lbs.baidu.com", StringComparison.OrdinalIgnoreCase);
+                case "google":
+                    return loadedUri != null &&
+                           string.Equals(loadedUri.Host, "geo-devrel-javascript-samples.web.app", StringComparison.OrdinalIgnoreCase);
+                case "openstreetmap":
+                default:
+                    return true;
+            }
         }
 
         /// <summary>
@@ -458,6 +675,14 @@ namespace OpenTrace.UI
         /// </summary>
         private void LoadMapProvider()
         {
+            if (mapWebView == null || mapWebView.IsDisposed)
+            {
+                return;
+            }
+
+            bool isOpenStreetMap = UserSettings.mapProvider != "baidu" && UserSettings.mapProvider != "google";
+            ConfigureNonWindowsMapWebViewUserAgent(isOpenStreetMap);
+
             switch (UserSettings.mapProvider)
             {
                 case "baidu":
@@ -471,6 +696,498 @@ namespace OpenTrace.UI
                     // 使用内嵌的 OpenStreetMap HTML 页面
                     mapWebView.LoadHtml(OpenTrace.Properties.Resources.openStreetMapHtml);
                     break;
+            }
+        }
+
+        private static string GetOpenStreetMapUserAgent()
+        {
+            return $"OpenTrace/{Assembly.GetExecutingAssembly().GetName().Version.ToString(3)} (+https://opentrace.app)";
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void ConfigureWindowsMapWebView2(WebView webView)
+        {
+            if (webView == null || webView.IsDisposed)
+            {
+                return;
+            }
+
+            try
+            {
+                object webView2Control = FindWebView2Control(webView.ControlObject, 0) ??
+                                         FindWebView2Control(webView.Handler, 0);
+                if (webView2Control == null)
+                {
+                    object fallbackCore = FindCoreWebView2(webView.ControlObject, 0) ??
+                                          FindCoreWebView2(webView.Handler, 0);
+                    if (fallbackCore is CoreWebView2 core)
+                    {
+                        AttachOpenStreetMapRequestFilter(core);
+                    }
+                    return;
+                }
+
+                if (GetPropertyValue(webView2Control, "CoreWebView2") is CoreWebView2 existingCore)
+                {
+                    AttachOpenStreetMapRequestFilter(existingCore);
+                    return;
+                }
+
+                EventInfo initCompletedEvent = webView2Control.GetType().GetEvent(
+                    "CoreWebView2InitializationCompleted",
+                    BindingFlags.Instance | BindingFlags.Public);
+                if (initCompletedEvent == null)
+                {
+                    return;
+                }
+
+                EventHandler<CoreWebView2InitializationCompletedEventArgs> handler = null;
+                handler = (sender, args) =>
+                {
+                    try
+                    {
+                        initCompletedEvent.RemoveEventHandler(webView2Control, handler);
+                        if (IsDisposed ||
+                            webView.IsDisposed ||
+                            !ReferenceEquals(mapWebView, webView) ||
+                            (args != null && !args.IsSuccess))
+                        {
+                            return;
+                        }
+
+                        if (GetPropertyValue(webView2Control, "CoreWebView2") is CoreWebView2 initializedCore)
+                        {
+                            AttachOpenStreetMapRequestFilter(initializedCore);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                };
+
+                initCompletedEvent.AddEventHandler(webView2Control, handler);
+            }
+            catch
+            {
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void AttachOpenStreetMapRequestFilter(CoreWebView2 coreWebView2)
+        {
+            if (coreWebView2 == null)
+            {
+                return;
+            }
+
+            string osmUserAgent = GetOpenStreetMapUserAgent();
+            coreWebView2.AddWebResourceRequestedFilter(
+                "https://tile.openstreetmap.org/*",
+                CoreWebView2WebResourceContext.All);
+            coreWebView2.AddWebResourceRequestedFilter(
+                "https://*.tile.openstreetmap.org/*",
+                CoreWebView2WebResourceContext.All);
+            coreWebView2.WebResourceRequested += (sender, args) =>
+            {
+                try
+                {
+                    var headers = args.Request.Headers;
+                    headers.SetHeader("User-Agent", osmUserAgent);
+                    if (headers.Contains("Referer"))
+                    {
+                        headers.RemoveHeader("Referer");
+                    }
+                }
+                catch
+                {
+                }
+            };
+        }
+
+        private void ConfigureNonWindowsMapWebViewUserAgent(bool useOpenStreetMapUserAgent)
+        {
+            if (mapWebView == null || mapWebView.IsDisposed)
+            {
+                return;
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                ConfigureMacOsMapWebViewUserAgent(useOpenStreetMapUserAgent);
+                return;
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                ConfigureLinuxMapWebViewUserAgent(useOpenStreetMapUserAgent);
+            }
+        }
+
+        private void ConfigureMacOsMapWebViewUserAgent(bool useOpenStreetMapUserAgent)
+        {
+            try
+            {
+                object wkWebView = FindObjectWithWritableStringProperty(mapWebView.ControlObject, "CustomUserAgent", 0) ??
+                                   FindObjectWithWritableStringProperty(mapWebView.Handler, "CustomUserAgent", 0);
+
+                if (!useOpenStreetMapUserAgent)
+                {
+#if NET8_0_OR_GREATER
+                    IntPtr wkHandle = ResolveNativeHandle(wkWebView, mapWebView);
+                    if (wkHandle != IntPtr.Zero)
+                    {
+                        IntPtr selector = ObjCSelRegisterName("setCustomUserAgent:");
+                        if (selector != IntPtr.Zero)
+                        {
+                            ObjCMsgSendIntPtr(wkHandle, selector, IntPtr.Zero);
+                            return;
+                        }
+                    }
+#endif
+                    if (wkWebView != null)
+                    {
+                        PropertyInfo clearProperty = wkWebView.GetType().GetProperty(
+                            "CustomUserAgent",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        clearProperty?.SetValue(wkWebView, null, null);
+                    }
+                    return;
+                }
+
+                if (wkWebView == null)
+                {
+                    return;
+                }
+
+                PropertyInfo customUserAgentProperty = wkWebView.GetType().GetProperty(
+                    "CustomUserAgent",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                customUserAgentProperty?.SetValue(wkWebView, GetOpenStreetMapUserAgent(), null);
+            }
+            catch
+            {
+            }
+        }
+
+        private void ConfigureLinuxMapWebViewUserAgent(bool useOpenStreetMapUserAgent)
+        {
+#if NET8_0_OR_GREATER
+            try
+            {
+                if (TryConfigureNativeLinuxWebKit2UserAgent(mapWebView.NativeHandle, useOpenStreetMapUserAgent))
+                {
+                    return;
+                }
+            }
+            catch
+            {
+            }
+#endif
+            try
+            {
+                object webKitSettings = FindLinuxWebKitSettings(mapWebView.ControlObject, 0) ??
+                                        FindLinuxWebKitSettings(mapWebView.Handler, 0);
+                if (webKitSettings == null)
+                {
+                    return;
+                }
+
+                PropertyInfo userAgentProperty = webKitSettings.GetType().GetProperty(
+                    "UserAgent",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (userAgentProperty == null || !userAgentProperty.CanWrite || userAgentProperty.PropertyType != typeof(string))
+                {
+                    return;
+                }
+
+                if (!hasLinuxDefaultMapUserAgent)
+                {
+                    linuxDefaultMapUserAgent = userAgentProperty.GetValue(webKitSettings, null) as string;
+                    hasLinuxDefaultMapUserAgent = true;
+                }
+
+                userAgentProperty.SetValue(
+                    webKitSettings,
+                    useOpenStreetMapUserAgent ? GetOpenStreetMapUserAgent() : linuxDefaultMapUserAgent,
+                    null);
+            }
+            catch
+            {
+            }
+        }
+
+#if NET8_0_OR_GREATER
+        [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "sel_registerName")]
+        private static extern IntPtr ObjCSelRegisterName([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+        private static extern void ObjCMsgSendIntPtr(IntPtr receiver, IntPtr selector, IntPtr arg1);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate IntPtr WebKitWebViewGetSettingsDelegate(IntPtr webView);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate IntPtr WebKitSettingsGetUserAgentDelegate(IntPtr settings);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void WebKitSettingsSetUserAgentDelegate(IntPtr settings, IntPtr userAgent);
+
+        private static bool linuxWebKit2Resolved;
+        private static WebKitWebViewGetSettingsDelegate linuxWebKitGetSettings;
+        private static WebKitSettingsGetUserAgentDelegate linuxWebKitGetUserAgent;
+        private static WebKitSettingsSetUserAgentDelegate linuxWebKitSetUserAgent;
+
+        private static IntPtr ResolveNativeHandle(object nativeObject, WebView webView)
+        {
+            if (nativeObject != null)
+            {
+                object handleObj = GetPropertyValue(nativeObject, "Handle");
+                if (handleObj is IntPtr nativePtr && nativePtr != IntPtr.Zero)
+                {
+                    return nativePtr;
+                }
+            }
+
+            return webView != null ? webView.NativeHandle : IntPtr.Zero;
+        }
+
+        private static bool EnsureLinuxWebKit2Functions()
+        {
+            if (linuxWebKit2Resolved)
+            {
+                return linuxWebKitGetSettings != null && linuxWebKitSetUserAgent != null;
+            }
+
+            linuxWebKit2Resolved = true;
+            IntPtr libHandle;
+            if (!NativeLibrary.TryLoad("libwebkit2gtk-4.1.so.0", out libHandle) &&
+                !NativeLibrary.TryLoad("libwebkit2gtk-4.0.so.37", out libHandle))
+            {
+                return false;
+            }
+
+            IntPtr getSettingsPtr;
+            IntPtr setUserAgentPtr;
+            if (!NativeLibrary.TryGetExport(libHandle, "webkit_web_view_get_settings", out getSettingsPtr) ||
+                !NativeLibrary.TryGetExport(libHandle, "webkit_settings_set_user_agent", out setUserAgentPtr))
+            {
+                return false;
+            }
+
+            linuxWebKitGetSettings = Marshal.GetDelegateForFunctionPointer<WebKitWebViewGetSettingsDelegate>(getSettingsPtr);
+            linuxWebKitSetUserAgent = Marshal.GetDelegateForFunctionPointer<WebKitSettingsSetUserAgentDelegate>(setUserAgentPtr);
+
+            IntPtr getUserAgentPtr;
+            if (NativeLibrary.TryGetExport(libHandle, "webkit_settings_get_user_agent", out getUserAgentPtr))
+            {
+                linuxWebKitGetUserAgent = Marshal.GetDelegateForFunctionPointer<WebKitSettingsGetUserAgentDelegate>(getUserAgentPtr);
+            }
+
+            return true;
+        }
+
+        private bool TryConfigureNativeLinuxWebKit2UserAgent(IntPtr webViewHandle, bool useOpenStreetMapUserAgent)
+        {
+            if (webViewHandle == IntPtr.Zero || !EnsureLinuxWebKit2Functions())
+            {
+                return false;
+            }
+
+            IntPtr settings = linuxWebKitGetSettings(webViewHandle);
+            if (settings == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            if (!hasLinuxDefaultMapUserAgent)
+            {
+                if (linuxWebKitGetUserAgent != null)
+                {
+                    IntPtr defaultUaPtr = linuxWebKitGetUserAgent(settings);
+                    linuxDefaultMapUserAgent = defaultUaPtr != IntPtr.Zero
+                        ? Marshal.PtrToStringUTF8(defaultUaPtr)
+                        : null;
+                }
+                hasLinuxDefaultMapUserAgent = true;
+            }
+
+            string targetUserAgent = useOpenStreetMapUserAgent
+                ? GetOpenStreetMapUserAgent()
+                : linuxDefaultMapUserAgent;
+
+            IntPtr uaPtr = IntPtr.Zero;
+            try
+            {
+                if (!string.IsNullOrEmpty(targetUserAgent))
+                {
+                    uaPtr = Marshal.StringToCoTaskMemUTF8(targetUserAgent);
+                }
+
+                linuxWebKitSetUserAgent(settings, uaPtr);
+                return true;
+            }
+            finally
+            {
+                if (uaPtr != IntPtr.Zero)
+                {
+                    Marshal.FreeCoTaskMem(uaPtr);
+                }
+            }
+        }
+#endif
+
+        private static object FindWebView2Control(object value, int depth)
+        {
+            if (value == null || depth > 4)
+            {
+                return null;
+            }
+
+            Type type = value.GetType();
+            if (type.GetProperty("CoreWebView2", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null &&
+                type.GetEvent("CoreWebView2InitializationCompleted", BindingFlags.Instance | BindingFlags.Public) != null)
+            {
+                return value;
+            }
+
+            string[] childProperties = { "Child", "Control", "WebView", "Browser", "Content" };
+            foreach (string propertyName in childProperties)
+            {
+                object child = GetPropertyValue(value, propertyName);
+                if (child == null || ReferenceEquals(child, value))
+                {
+                    continue;
+                }
+
+                object found = FindWebView2Control(child, depth + 1);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static object FindCoreWebView2(object value, int depth)
+        {
+            if (value == null || depth > 4)
+            {
+                return null;
+            }
+
+            object coreWebView2 = GetPropertyValue(value, "CoreWebView2");
+            if (coreWebView2 != null)
+            {
+                return coreWebView2;
+            }
+
+            string[] childProperties = { "Child", "Control", "WebView", "Browser", "Content" };
+            foreach (string propertyName in childProperties)
+            {
+                object child = GetPropertyValue(value, propertyName);
+                if (child == null || ReferenceEquals(child, value))
+                {
+                    continue;
+                }
+
+                coreWebView2 = FindCoreWebView2(child, depth + 1);
+                if (coreWebView2 != null)
+                {
+                    return coreWebView2;
+                }
+            }
+
+            return null;
+        }
+
+        private static object FindObjectWithWritableStringProperty(object value, string propertyName, int depth)
+        {
+            if (value == null || depth > 4)
+            {
+                return null;
+            }
+
+            PropertyInfo property = value.GetType().GetProperty(
+                propertyName,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (property != null && property.CanWrite && property.PropertyType == typeof(string))
+            {
+                return value;
+            }
+
+            string[] childProperties = { "Child", "Control", "WebView", "Browser", "Content" };
+            foreach (string childProperty in childProperties)
+            {
+                object child = GetPropertyValue(value, childProperty);
+                if (child == null || ReferenceEquals(child, value))
+                {
+                    continue;
+                }
+
+                object found = FindObjectWithWritableStringProperty(child, propertyName, depth + 1);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static object FindLinuxWebKitSettings(object value, int depth)
+        {
+            if (value == null || depth > 4)
+            {
+                return null;
+            }
+
+            object settings = GetPropertyValue(value, "Settings");
+            if (settings != null)
+            {
+                PropertyInfo userAgentProperty = settings.GetType().GetProperty(
+                    "UserAgent",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (userAgentProperty != null &&
+                    userAgentProperty.CanRead &&
+                    userAgentProperty.CanWrite &&
+                    userAgentProperty.PropertyType == typeof(string))
+                {
+                    return settings;
+                }
+            }
+
+            string[] childProperties = { "Child", "Control", "WebView", "Browser", "Content" };
+            foreach (string childProperty in childProperties)
+            {
+                object child = GetPropertyValue(value, childProperty);
+                if (child == null || ReferenceEquals(child, value))
+                {
+                    continue;
+                }
+
+                object found = FindLinuxWebKitSettings(child, depth + 1);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        private static object GetPropertyValue(object value, string propertyName)
+        {
+            try
+            {
+                PropertyInfo property = value?.GetType().GetProperty(
+                    propertyName,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                return property?.GetValue(value, null);
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -527,6 +1244,7 @@ namespace OpenTrace.UI
             MouseDown += Dragging_MouseDown;
             MouseUp += Dragging_MouseUp;
             MouseMove += MainForm_MouseMove;
+            Closing += MainForm_Closing;
         }
 
         /// <summary>

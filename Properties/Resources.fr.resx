@@ -389,6 +389,9 @@ Pour les bases de données hors ligne, voir la documentation de NextTrace.</valu
   <data name="PACKET_GROUP_INTERVAL" xml:space="preserve">
     <value>Intervalle de groupe de paquets</value>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>Intervalle MTR (ms)</value>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>Intervalle entre les paquets</value>
   </data>

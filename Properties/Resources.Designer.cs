@@ -1115,6 +1115,15 @@ namespace OpenTrace.Properties {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to MTR Interval (ms).
+        /// </summary>
+        public static string MTR_INTERVAL {
+            get {
+                return ResourceManager.GetString("MTR_INTERVAL", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Packet Interval 的本地化字符串。
         /// </summary>
         public static string PACKET_INTERVAL {
