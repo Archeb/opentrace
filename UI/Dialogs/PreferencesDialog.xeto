@@ -34,6 +34,7 @@
 									<TableRow>
 										<Label Text="{x:Static resource:Resources.LANGUAGE}"></Label>
 										<DropDown x:Name="language" SelectedIndex="0">
+											<ListItem Text="{x:Static resource:Resources.MAP_COLOR_THEME_AUTO}" Key=""></ListItem>
 											<ListItem Text="English" Key="en"></ListItem>
 											<ListItem Text="简体中文" Key="zh-CN"></ListItem>
 											<ListItem Text="繁體中文" Key="zh-HK"></ListItem>
@@ -144,6 +145,10 @@
 								<TextBox x:Name="ttl_time" PlaceholderText="500"></TextBox>
 							</TableRow>
 							<TableRow>
+								<Label Text="{x:Static resource:Resources.MTR_INTERVAL}"></Label>
+								<TextBox x:Name="mtr_interval" PlaceholderText="1000"></TextBox>
+							</TableRow>
+							<TableRow>
 								<Label Text="{x:Static resource:Resources.SRC_ADDR_SETTING}"></Label>
 								<TextBox x:Name="source" Text=""></TextBox>
 							</TableRow>
@@ -173,7 +178,7 @@
 										<TableRow>
 											<Label Text="{x:Static resource:Resources.POW_PROVIDER}"></Label>
 											<DropDown x:Name="POWProvider" SelectedIndex="0">
-												<ListItem Text="{x:Static resource:Resources.POW_PROVIDER_NEXTTRACE}" Key="api.leo.moe"></ListItem>
+												<ListItem Text="{x:Static resource:Resources.POW_PROVIDER_NEXTTRACE}" Key=""></ListItem>
 											</DropDown>
 										</TableRow>
 										<TableRow>

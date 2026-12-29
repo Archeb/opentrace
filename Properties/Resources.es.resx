@@ -370,6 +370,9 @@ Para bases offline, ver documentación de NextTrace.</value>
   <data name="PACKET_GROUP_INTERVAL" xml:space="preserve">
     <value>Int. grupo paquetes</value>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>Int. MTR (ms)</value>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>Int. paquetes</value>
   </data>

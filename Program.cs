@@ -13,6 +13,10 @@ namespace OpenTrace
     {
         public static Application app;
         /// <summary>
+        /// 应用启动前探测到的真实操作系统 UI 区域性
+        /// </summary>
+        public static CultureInfo SystemUICulture { get; set; }
+        /// <summary>
         /// 命令行参数，用于快速启动 traceroute
         /// </summary>
         public static string[] CommandLineArgs { get; set; }
@@ -24,6 +28,10 @@ namespace OpenTrace
         /// 命令行中指定的目标地址
         /// </summary>
         public static string CommandLineTarget { get; set; }
+        /// <summary>
+        /// 命令行中是否请求开启 MTR 模式
+        /// </summary>
+        public static bool CommandLineMtrMode { get; set; }
     }
 
     internal class Program
@@ -32,46 +40,34 @@ namespace OpenTrace
         static void Main(string[] args)
         {
             UserSettings.LoadSettings();
-            
+
+            App.SystemUICulture = DetectSystemUICulture();
             if (!string.IsNullOrWhiteSpace(UserSettings.language))
             {
-                CultureInfo.CurrentUICulture = new CultureInfo(UserSettings.language);
-            }
-#if NET8_0_OR_GREATER
-            // 为 macOS 载入正确的 locale
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                var asp = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "/usr/bin/osascript",
-                        ArgumentList = { "-e", "user locale of (get system info)" },
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = false,
-                        CreateNoWindow = true
-                    }
-                };
-                asp.Start();
                 try
                 {
-                    var line = asp.StandardOutput.ReadLine()?.Replace("_","-");
-                    var curCulture = new CultureInfo(line?.Trim()??"");
-                    CultureInfo.CurrentUICulture = curCulture;
+                    CultureInfo.CurrentUICulture = new CultureInfo(UserSettings.language.Trim());
                 }
-                catch (Exception e) {}
-            }
-#endif
-
-            // 本地化设置
-            if (CultureInfo.CurrentUICulture.Name == "zh-CN" && TimeZoneInfo.Local.Id == "China Standard Time")
-            {
-                if (UserSettings.mapProvider == "" && UserSettings.mapProvider != null) UserSettings.mapProvider = "baidu";
+                catch (CultureNotFoundException)
+                {
+                    CultureInfo.CurrentUICulture = App.SystemUICulture;
+                }
             }
             else
             {
-                if (UserSettings.mapProvider == "" && UserSettings.mapProvider != null) UserSettings.mapProvider = "google";
+                CultureInfo.CurrentUICulture = App.SystemUICulture;
+            }
+
+            // 本地化设置
+            string localTimeZoneId = TimeZoneInfo.Local.Id;
+            if (CultureInfo.CurrentUICulture.Name == "zh-CN" &&
+                (localTimeZoneId == "China Standard Time" || localTimeZoneId == "Asia/Shanghai"))
+            {
+                if (string.IsNullOrEmpty(UserSettings.mapProvider)) UserSettings.mapProvider = "baidu";
+            }
+            else
+            {
+                if (string.IsNullOrEmpty(UserSettings.mapProvider)) UserSettings.mapProvider = "google";
             }
 
             // 保存命令行参数以便在 GUI 启动后使用
@@ -87,6 +83,47 @@ namespace OpenTrace
             App.app.Run(new MainForm());
         }
 
+        private static CultureInfo DetectSystemUICulture()
+        {
+            CultureInfo systemCulture = CultureInfo.CurrentUICulture;
+
+#if NET8_0_OR_GREATER
+            // 为 macOS 载入正确的 locale
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                try
+                {
+                    using (var asp = new Process
+                    {
+                        StartInfo = new ProcessStartInfo
+                        {
+                            FileName = "/usr/bin/osascript",
+                            ArgumentList = { "-e", "user locale of (get system info)" },
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = false,
+                            CreateNoWindow = true
+                        }
+                    })
+                    {
+                        asp.Start();
+                        var line = asp.StandardOutput.ReadLine()?.Replace("_", "-");
+                        asp.WaitForExit(1000);
+                        if (!string.IsNullOrWhiteSpace(line))
+                        {
+                            systemCulture = new CultureInfo(line.Trim());
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            }
+#endif
+
+            return systemCulture;
+        }
+
         /// <summary>
         /// 解析命令行参数，分离目标地址和额外参数
         /// </summary>
@@ -94,6 +131,7 @@ namespace OpenTrace
         {
             var extraArgs = new System.Collections.Generic.List<string>();
             string target = null;
+            bool mtrMode = false;
             
             // nexttrace 的选项参数列表（带值的参数）
             var argsWithValue = new System.Collections.Generic.HashSet<string>
@@ -106,23 +144,15 @@ namespace OpenTrace
                 "--source-port", "--listen", "--timeout", "--psize"
             };
             
-            // 无值的开关参数
-            var switchArgs = new System.Collections.Generic.HashSet<string>
-            {
-                "-h", "--help", "--init", "-4", "--ipv4", "-6", "--ipv6",
-                "-T", "--tcp", "-U", "--udp", "-F", "--fast-trace",
-                "-n", "--no-rdns", "-a", "--always-rdns", "-P", "--route-path",
-                "-r", "--report", "--dn42", "-o", "--output", "-t", "--table",
-                "--raw", "-j", "--json", "-c", "--classic", "-M", "--map",
-                "-e", "--disable-mpls", "-V", "--version", "-C", "--no-color",
-                "--deploy"
-            };
-            
             for (int i = 0; i < args.Length; i++)
             {
                 string arg = args[i];
                 
-                if (arg.StartsWith("-"))
+                if (arg == "--mtr")
+                {
+                    mtrMode = true;
+                }
+                else if (arg.StartsWith("-"))
                 {
                     // 这是一个选项参数
                     extraArgs.Add(arg);
@@ -151,6 +181,7 @@ namespace OpenTrace
             
             App.CommandLineTarget = target;
             App.CommandLineExtraArgs = extraArgs.ToArray();
+            App.CommandLineMtrMode = mtrMode;
         }
     }
 }

@@ -372,6 +372,9 @@ sudo chmod +sx /path/to/nexttrace
   <data name="PACKET_GROUP_INTERVAL" xml:space="preserve">
     <value>Интервал групп пакетов</value>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>Интервал MTR (мс)</value>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>Интервал пакетов</value>
   </data>

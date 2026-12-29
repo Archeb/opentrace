@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using Eto.Forms;
 using OpenTrace.Infrastructure;
 using Resources = OpenTrace.Properties.Resources;
@@ -173,7 +176,7 @@ namespace OpenTrace.Services
         }
 
         /// <summary>
-        /// 检查 WinDivert.dll 是否存在
+        /// 检查 WinDivert.dll 和对应架构的 WinDivert 驱动文件是否均存在
         /// </summary>
         /// <returns>是否存在</returns>
         public bool IsWinDivertInstalled()
@@ -183,23 +186,57 @@ namespace OpenTrace.Services
                 return false;
             }
 
-            // 检查应用程序目录下的 WinDivert.dll
-            string appDir = AppDomain.CurrentDomain.BaseDirectory;
-            string winDivertPath = System.IO.Path.Combine(appDir, "WinDivert.dll");
-            
-            if (System.IO.File.Exists(winDivertPath))
+            string resolvedExecutablePath = NextTraceWrapper.TryFindExecutablePath();
+            if (!string.IsNullOrWhiteSpace(resolvedExecutablePath))
             {
-                return true;
+                try
+                {
+                    string executableDir = Path.GetDirectoryName(resolvedExecutablePath);
+                    if (HasWinDivertFiles(executableDir))
+                    {
+                        return true;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                }
+                catch (NotSupportedException)
+                {
+                }
+                catch (PathTooLongException)
+                {
+                }
             }
 
-            // 检查 64 位版本
-            string winDivert64Path = System.IO.Path.Combine(appDir, "WinDivert64.sys");
-            if (System.IO.File.Exists(winDivert64Path))
+            return HasWinDivertFiles(AppDomain.CurrentDomain.BaseDirectory);
+        }
+
+        private static bool HasWinDivertFiles(string directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory))
             {
-                return true;
+                return false;
             }
 
-            return false;
+            try
+            {
+                string winDivertDllPath = Path.Combine(directory, "WinDivert.dll");
+                string driverFileName = Environment.Is64BitOperatingSystem ? "WinDivert64.sys" : "WinDivert32.sys";
+                string winDivertSysPath = Path.Combine(directory, driverFileName);
+                return File.Exists(winDivertDllPath) && File.Exists(winDivertSysPath);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (NotSupportedException)
+            {
+                return false;
+            }
+            catch (PathTooLongException)
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -219,56 +256,77 @@ namespace OpenTrace.Services
         /// <summary>
         /// 以管理员身份重新启动应用程序
         /// </summary>
-        /// <param name="arguments">启动参数</param>
+        /// <param name="arguments">启动参数列表</param>
         /// <param name="onFailed">提权失败时的回调（用于 macOS/Linux 异步场景）</param>
-        public void RestartAsAdministrator(string arguments = "", Action onFailed = null)
+        public void RestartAsAdministrator(IEnumerable<string> arguments, Action onFailed)
+        {
+            RestartAsAdministrator(arguments, onFailed == null ? (Action<string>)null : _ => onFailed());
+        }
+
+        /// <summary>
+        /// 以管理员身份重新启动应用程序
+        /// </summary>
+        /// <param name="arguments">启动参数列表</param>
+        /// <param name="onFailed">提权失败时的回调（接收失败原因，用于 macOS/Linux 异步场景）</param>
+        public void RestartAsAdministrator(IEnumerable<string> arguments = null, Action<string> onFailed = null)
         {
             // 获取当前进程的可执行文件路径
             string exePath = Process.GetCurrentProcess().MainModule?.FileName;
-            
+
             if (string.IsNullOrEmpty(exePath))
             {
-                onFailed?.Invoke();
+                onFailed?.Invoke("Unable to determine executable path.");
                 return;
             }
 
+            List<string> filteredArgs = arguments == null
+                ? new List<string>()
+                : arguments.Where(arg => !string.IsNullOrEmpty(arg)).ToList();
+
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-
                 try
                 {
                     var startInfo = new ProcessStartInfo
                     {
                         FileName = exePath,
                         UseShellExecute = true,
-                        Arguments = arguments,
+                        Arguments = string.Join(" ", filteredArgs.Select(QuoteWindowsArgument)),
                         Verb = "runas"
                     };
 
                     Process.Start(startInfo);
-                    
+
                     // 关闭当前应用程序
                     Application.Instance.Quit();
                 }
-                catch (Win32Exception)
+                catch (Win32Exception ex)
                 {
                     // 用户取消了 UAC 提示
-                    onFailed?.Invoke();
+                    onFailed?.Invoke(ex.Message);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    onFailed?.Invoke();
+                    onFailed?.Invoke(ex.Message);
                 }
 #if NET8_0_OR_GREATER
-            } else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
-                string shellCommand = $"'{exePath}' {arguments} > /dev/null 2>&1 &";
+                var commandParts = new List<string>(filteredArgs.Count + 1)
+                {
+                    EscapePosixShellArg(exePath)
+                };
+                foreach (string arg in filteredArgs)
+                {
+                    commandParts.Add(EscapePosixShellArg(arg));
+                }
 
-                string escapedShellCommand = shellCommand
-                    .Replace("\\", "\\\\")
-                    .Replace("\"", "\\\""); 
+                string shellCommand = string.Join(" ", commandParts) + " > /dev/null 2>&1 &";
+                string escapedShellCommand = EscapeAppleScriptString(shellCommand);
+                string escapedPrompt = EscapeAppleScriptString(Resources.TCP_UDP_RUN_AS_ADMIN);
 
-                string finalScript = $"do shell script \"{escapedShellCommand}\" with administrator privileges with prompt \"{Resources.TCP_UDP_RUN_AS_ADMIN}\"";
+                string finalScript = $"do shell script \"{escapedShellCommand}\" with administrator privileges with prompt \"{escapedPrompt}\"";
 
                 var elvp = new Process
                 {
@@ -281,24 +339,37 @@ namespace OpenTrace.Services
                         RedirectStandardError = false,
                         CreateNoWindow = true
                     },
-                    EnableRaisingEvents = true 
+                    EnableRaisingEvents = true
                 };
 
                 elvp.Exited += (sender, e) =>
                 {
+                    int exitCode;
+                    try
+                    {
+                        exitCode = elvp.ExitCode;
+                    }
+                    catch
+                    {
+                        exitCode = -1;
+                    }
+                    finally
+                    {
+                        elvp.Dispose();
+                    }
+
                     Application.Instance.AsyncInvoke(() =>
                     {
-                        if (elvp.ExitCode == 0)
+                        if (exitCode == 0)
                         {
                             Application.Instance.Quit();
                         }
                         else
                         {
-                            Console.WriteLine($"Failed to run as administrator: ExitCode: {elvp.ExitCode}");
-                            onFailed?.Invoke();
+                            string error = $"ExitCode: {exitCode}";
+                            Console.WriteLine($"Failed to run as administrator: {error}");
+                            onFailed?.Invoke(error);
                         }
-                        
-                        elvp.Dispose();
                     });
                 };
 
@@ -308,50 +379,159 @@ namespace OpenTrace.Services
                 }
                 catch (Exception ex)
                 {
+                    elvp.Dispose();
                     Console.WriteLine($"Failed to run as administrator: {ex.Message}");
-                    onFailed?.Invoke();
+                    onFailed?.Invoke(ex.Message);
                 }
-            } else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             {
-                // 使用 pkexec 请求管理员权限
+                // 使用 pkexec 请求管理员权限并通过 nohup 后台启动，避免阻塞等待提权子进程退出
+                Process process = null;
                 try
                 {
                     var startInfo = new ProcessStartInfo
                     {
                         FileName = "pkexec",
-                        ArgumentList = { exePath, arguments },
                         UseShellExecute = false
                     };
 
-                    var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
-                    
+                    startInfo.ArgumentList.Add("env");
+                    string[] preservedEnvVars = { "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR" };
+                    foreach (string envVar in preservedEnvVars)
+                    {
+                        string value = Environment.GetEnvironmentVariable(envVar);
+                        if (!string.IsNullOrEmpty(value))
+                        {
+                            startInfo.ArgumentList.Add($"{envVar}={value}");
+                        }
+                    }
+
+                    startInfo.ArgumentList.Add("/bin/sh");
+                    startInfo.ArgumentList.Add("-c");
+                    startInfo.ArgumentList.Add("[ -x \"$1\" ] || exit 127; nohup \"$@\" >/dev/null 2>&1 </dev/null & pid=$!; sleep 0.2; kill -0 \"$pid\" 2>/dev/null || wait \"$pid\"");
+                    startInfo.ArgumentList.Add("_");
+                    startInfo.ArgumentList.Add(exePath);
+                    foreach (string arg in filteredArgs)
+                    {
+                        startInfo.ArgumentList.Add(arg);
+                    }
+
+                    process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+
                     process.Exited += (sender, e) =>
                     {
-                        if (process.ExitCode == 0)
+                        int exitCode;
+                        try
                         {
-                            Application.Instance.Invoke(() =>
+                            exitCode = process.ExitCode;
+                        }
+                        catch
+                        {
+                            exitCode = -1;
+                        }
+                        finally
+                        {
+                            process.Dispose();
+                        }
+
+                        Application.Instance.AsyncInvoke(() =>
+                        {
+                            if (exitCode == 0)
                             {
                                 Application.Instance.Quit();
-                            });
-                        }
-                        else
-                        {
-                            Application.Instance.Invoke(() =>
+                            }
+                            else
                             {
-                                onFailed?.Invoke();
-                            });
-                        }
+                                onFailed?.Invoke($"ExitCode: {exitCode}");
+                            }
+                        });
                     };
 
                     process.Start();
                 }
-                catch
+                catch (Exception ex)
                 {
-                    onFailed?.Invoke();
+                    process?.Dispose();
+                    onFailed?.Invoke(ex.Message);
                 }
 #endif
             }
         }
+
+        private static string QuoteWindowsArgument(string argument)
+        {
+            if (string.IsNullOrEmpty(argument))
+            {
+                return "\"\"";
+            }
+
+            bool needsQuotes = false;
+            foreach (char c in argument)
+            {
+                if (char.IsWhiteSpace(c) || c == '"')
+                {
+                    needsQuotes = true;
+                    break;
+                }
+            }
+
+            if (!needsQuotes)
+            {
+                return argument;
+            }
+
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+
+            foreach (char c in argument)
+            {
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes * 2);
+            }
+
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+#if NET8_0_OR_GREATER
+        private static string EscapePosixShellArg(string value)
+        {
+            return "'" + (value ?? "").Replace("'", "'\\''") + "'";
+        }
+
+        private static string EscapeAppleScriptString(string value)
+        {
+            return (value ?? "")
+                .Replace("\\", "\\\\")
+                .Replace("\"", "\\\"")
+                .Replace("\r", "\\r")
+                .Replace("\n", "\\n");
+        }
+#endif
 
         /// <summary>
         /// 检测系统是否启用暗色模式

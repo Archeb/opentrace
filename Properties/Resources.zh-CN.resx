@@ -384,6 +384,9 @@ sudo chmod +sx /path/to/nexttrace
   <data name="PACKET_GROUP_INTERVAL" xml:space="preserve">
     <value>分组请求间隔</value>
   </data>
+  <data name="MTR_INTERVAL" xml:space="preserve">
+    <value>MTR 探测间隔 (ms)</value>
+  </data>
   <data name="PACKET_INTERVAL" xml:space="preserve">
     <value>请求间隔</value>
   </data>
