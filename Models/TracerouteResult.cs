@@ -2,7 +2,19 @@ namespace OpenTrace.Models
 {
     class TracerouteResult
     {
-        public TracerouteResult(string no, string ip, string time, string geolocation, string ASNumber, string hostname, string organization, string latitude, string longitude, bool isDestination = false)
+        public TracerouteResult(
+            string no,
+            string ip,
+            string time,
+            string geolocation,
+            string ASNumber,
+            string hostname,
+            string organization,
+            string latitude,
+            string longitude,
+            bool isDestination = false,
+            string country = "",
+            bool isCountryOnly = false)
         {
             No = no;
             IP = ip;
@@ -14,6 +26,8 @@ namespace OpenTrace.Models
             Latitude = latitude;
             Longitude = longitude;
             IsDestination = isDestination;
+            Country = country ?? "";
+            IsCountryOnly = isCountryOnly;
         }
         public string No { get; set; }
         public string IP { get; set; }
@@ -25,5 +39,7 @@ namespace OpenTrace.Models
         public string Latitude { get; set; }
         public string Longitude { get; set; }
         public bool IsDestination { get; set; }
+        public string Country { get; set; }
+        public bool IsCountryOnly { get; set; }
     }
 }
