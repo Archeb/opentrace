@@ -29,10 +29,10 @@ jobs:
         runtime: [linux-x64, linux-arm64]
         include:
           - runtime: linux-x64
-            artifact_path: ./bin/Gtk/Release/net8.0/linux-x64
+            artifact_path: ./bin/Gtk/Release/net10.0/linux-x64
             self_contained: "--self-contained"
           - runtime: linux-arm64
-            artifact_path: ./bin/Gtk/Release/net8.0/linux-arm64
+            artifact_path: ./bin/Gtk/Release/net10.0/linux-arm64
             self_contained: "--self-contained"
 
     runs-on: ubuntu-latest
@@ -46,7 +46,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 8
+        dotnet-version: 10.0.x
 
     - name: NuGet Restore
       run: |
@@ -54,7 +54,7 @@ jobs:
 
     - name: Build for ${{ matrix.runtime }}
       run: |
-        dotnet build OpenTrace.csproj --runtime ${{ matrix.runtime }} --configuration Release ${{ matrix.self_contained }} -f net8.0
+        dotnet build OpenTrace.csproj --runtime ${{ matrix.runtime }} --configuration Release ${{ matrix.self_contained }} -f net10.0
 
     - name: Make tarball
       run: cd ${{ matrix.artifact_path }} && chmod +x ./OpenTrace && tar -cvzf ../${{ matrix.runtime }}.tar.gz ./
@@ -64,5 +64,5 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ matrix.runtime }}.tar.gz
-        path: ./bin/Gtk/Release/net8.0/${{ matrix.runtime }}.tar.gz
+        path: ./bin/Gtk/Release/net10.0/${{ matrix.runtime }}.tar.gz
 

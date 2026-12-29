@@ -69,7 +69,7 @@ macOS 原生应用包），因此建议尽量在目标操作系统上构建并�
 
 #### 前置条件
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - 目标平台所需的运行库和开发工具（Linux 上的 GTK 3，或 macOS 上的
   Xcode Command Line Tools）
 - 构建 MSIX bundle 还需要：64 位 Windows、PowerShell，以及包含
@@ -94,20 +94,20 @@ dotnet build OpenTrace.csproj --runtime win-arm64 --configuration Release --no-s
 #### Linux
 
 ```sh
-dotnet build OpenTrace.csproj --runtime linux-x64 --configuration Release --self-contained -f net8.0
-dotnet build OpenTrace.csproj --runtime linux-arm64 --configuration Release --self-contained -f net8.0
+dotnet build OpenTrace.csproj --runtime linux-x64 --configuration Release --self-contained -f net10.0
+dotnet build OpenTrace.csproj --runtime linux-arm64 --configuration Release --self-contained -f net10.0
 ```
 
-输出目录为 `bin/Gtk/Release/net8.0/<runtime>`。
+输出目录为 `bin/Gtk/Release/net10.0/<runtime>`。
 
 #### macOS
 
 ```sh
-dotnet build OpenTrace.csproj --runtime osx-x64 --configuration Release --self-contained -f net8.0
-dotnet build OpenTrace.csproj --runtime osx-arm64 --configuration Release --self-contained -f net8.0
+dotnet build OpenTrace.csproj --runtime osx-x64 --configuration Release --self-contained -f net10.0
+dotnet build OpenTrace.csproj --runtime osx-arm64 --configuration Release --self-contained -f net10.0
 ```
 
-应用包位于 `bin/Mac64/Release/net8.0/<runtime>/OpenTrace.app`。签名、公证和
+应用包位于 `bin/Mac64/Release/net10.0/<runtime>/OpenTrace.app`。签名、公证和
 DMG 制作需要 Apple 开发者凭据，完整发布流程可参考
 `.github/workflows/build-release-macos.yml`。
 

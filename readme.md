@@ -72,7 +72,7 @@ possible. Run all commands below from the repository root.
 
 #### Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - The runtime and development tools required by the target platform (GTK 3 on
   Linux or Xcode Command Line Tools on macOS)
 - For an MSIX bundle: 64-bit Windows, PowerShell, and the Windows 10/11 SDK with
@@ -97,20 +97,20 @@ The outputs are under `bin/Wpf/Release/net48/win-x64` and
 #### Linux
 
 ```sh
-dotnet build OpenTrace.csproj --runtime linux-x64 --configuration Release --self-contained -f net8.0
-dotnet build OpenTrace.csproj --runtime linux-arm64 --configuration Release --self-contained -f net8.0
+dotnet build OpenTrace.csproj --runtime linux-x64 --configuration Release --self-contained -f net10.0
+dotnet build OpenTrace.csproj --runtime linux-arm64 --configuration Release --self-contained -f net10.0
 ```
 
-The outputs are under `bin/Gtk/Release/net8.0/<runtime>`.
+The outputs are under `bin/Gtk/Release/net10.0/<runtime>`.
 
 #### macOS
 
 ```sh
-dotnet build OpenTrace.csproj --runtime osx-x64 --configuration Release --self-contained -f net8.0
-dotnet build OpenTrace.csproj --runtime osx-arm64 --configuration Release --self-contained -f net8.0
+dotnet build OpenTrace.csproj --runtime osx-x64 --configuration Release --self-contained -f net10.0
+dotnet build OpenTrace.csproj --runtime osx-arm64 --configuration Release --self-contained -f net10.0
 ```
 
-The app bundles are under `bin/Mac64/Release/net8.0/<runtime>/OpenTrace.app`.
+The app bundles are under `bin/Mac64/Release/net10.0/<runtime>/OpenTrace.app`.
 Signing, notarization, and DMG creation require Apple developer credentials;
 the release workflow in `.github/workflows/build-release-macos.yml` documents
 that process.
