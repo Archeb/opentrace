@@ -50,7 +50,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 8
+        dotnet-version: 10.0.x
 
     - name: Import Certificates
       uses: apple-actions/import-codesign-certs@v3
@@ -88,7 +88,7 @@ jobs:
           version_args+=("-p:Version=$OPENTRACE_BUILD_VERSION")
         fi
         dotnet publish OpenTrace.csproj -c Release -r ${{ matrix.runtime }} \
-          --self-contained -o ./output/ -p:SignApp=False -f net8.0 \
+          --self-contained -o ./output/ -p:SignApp=False -f net10.0 \
           "${version_args[@]}"
 
     - name: Resolve Nexttrace Version

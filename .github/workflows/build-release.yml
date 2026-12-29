@@ -59,18 +59,18 @@ jobs:
             archive_extension: zip
             pack_target: "."
           - runtime: linux-x64
-            artifact_path: ./bin/Gtk/Release/net8.0/linux-x64
+            artifact_path: ./bin/Gtk/Release/net10.0/linux-x64
             self_contained: "--self-contained"
-            framework: net8.0
+            framework: net10.0
             nt_file: nexttrace_linux_amd64
             nt_fn: nexttrace
             archive_command: "tar -cvzf"
             archive_extension: tar.gz
             pack_target: "."
           - runtime: linux-arm64
-            artifact_path: ./bin/Gtk/Release/net8.0/linux-arm64
+            artifact_path: ./bin/Gtk/Release/net10.0/linux-arm64
             self_contained: "--self-contained"
-            framework: net8.0
+            framework: net10.0
             nt_file: nexttrace_linux_arm64
             nt_fn: nexttrace
             archive_command: "tar -cvzf"
@@ -89,7 +89,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 8
+        dotnet-version: 10.0.x
 
     - name: NuGet Restore
       run: |

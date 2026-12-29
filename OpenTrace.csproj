@@ -9,7 +9,7 @@
   <PropertyGroup>
     <TargetFramework Condition="'$(RuntimeIdentifier)' == 'win-x64'">net48</TargetFramework>
     <TargetFramework Condition="'$(RuntimeIdentifier)' == 'win-arm64'">net481</TargetFramework>
-    <TargetFramework Condition="'$(TargetFramework)' == ''">net8.0</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
     
     <GeneratePackageOnBuild>False</GeneratePackageOnBuild>
     <OutputType>Exe</OutputType>
@@ -66,7 +66,7 @@
     <PackageReference Include="MaxMind.Db" Version="4.3.4" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-    <PackageReference Include="System.Net.Http" Version="4.3.4" />
+    <PackageReference Include="System.Net.Http" Version="4.3.4" Condition="$(TargetFramework.StartsWith('net4'))" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="All" Version="1.0.3" />
   </ItemGroup>
 
