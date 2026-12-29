@@ -29,8 +29,16 @@ namespace OpenTrace.UI.Dialogs
   var bridge = {
     sentToken: '',
     lastIssuedResponse: '',
+    intervalId: null,
+    stop: function () {
+      if (bridge.intervalId !== null) {
+        window.clearInterval(bridge.intervalId);
+        bridge.intervalId = null;
+      }
+    },
     sendToken: function () {
       try {
+        if (!window.eto || typeof window.eto.postMessage !== 'function') return;
         var record = null;
         var raw = window.localStorage.getItem(storageKey);
         if (raw) record = JSON.parse(raw);
@@ -38,12 +46,12 @@ namespace OpenTrace.UI.Dialogs
         var status = document.getElementById('token-status-value');
         var token = (record && record.token) || (output && output.value) || '';
         if (!token || !status || status.textContent.trim() !== '可用' || token === bridge.sentToken) return;
-        bridge.sentToken = token;
         window.eto.postMessage(JSON.stringify({
           type: 'nexttrace-api-v4-token',
           token: token,
           expires_at: (record && record.expires_at) || ''
         }));
+        bridge.sentToken = token;
       } catch (error) {
       }
     },
@@ -62,7 +70,7 @@ namespace OpenTrace.UI.Dialogs
   };
 
   window.__openTraceV4TokenBridge = bridge;
-  window.setInterval(bridge.tick, 400);
+  bridge.intervalId = window.setInterval(bridge.tick, 400);
   bridge.sendToken();
 
   var existingOutput = document.getElementById('token-output');
@@ -74,21 +82,10 @@ namespace OpenTrace.UI.Dialogs
 }());";
 
         private const string ClearSiteDataScript = @"
-(async function () {
-  try { window.localStorage.clear(); } catch (error) {}
-  try { window.sessionStorage.clear(); } catch (error) {}
-  try {
-    if ('caches' in window) {
-      var cacheNames = await window.caches.keys();
-      await Promise.all(cacheNames.map(function (name) { return window.caches.delete(name); }));
-    }
-  } catch (error) {}
-  try {
-    if ('serviceWorker' in navigator) {
-      var registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map(function (registration) { return registration.unregister(); }));
-    }
-  } catch (error) {}
+(function () {
+  var allCleared = true;
+  try { window.localStorage.clear(); } catch (error) { allCleared = false; }
+  try { window.sessionStorage.clear(); } catch (error) { allCleared = false; }
   try {
     document.cookie.split(';').forEach(function (cookie) {
       var separator = cookie.indexOf('=');
@@ -99,8 +96,35 @@ namespace OpenTrace.UI.Dialogs
       document.cookie = expired + '; domain=' + window.location.hostname;
       document.cookie = expired + '; domain=.' + window.location.hostname;
     });
-  } catch (error) {}
-  return 'cleared';
+  } catch (error) { allCleared = false; }
+
+  (async function () {
+    try {
+      if ('caches' in window) {
+        var cacheNames = await window.caches.keys();
+        var results = await Promise.all(cacheNames.map(function (name) { return window.caches.delete(name); }));
+        if (results.some(function (deleted) { return !deleted; })) {
+          allCleared = false;
+        }
+      }
+    } catch (error) { allCleared = false; }
+    try {
+      if ('serviceWorker' in navigator) {
+        var registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map(function (registration) { return registration.unregister(); }));
+      }
+    } catch (error) { allCleared = false; }
+    try {
+      if (window.eto && typeof window.eto.postMessage === 'function') {
+        window.eto.postMessage(JSON.stringify({
+          type: 'nexttrace-api-v4-site-data-cleared',
+          ok: allCleared
+        }));
+      }
+    } catch (error) {}
+  }());
+
+  return allCleared ? 'cleared' : 'failed';
 }());";
 
         private readonly WebView tokenWebView;
@@ -108,6 +132,9 @@ namespace OpenTrace.UI.Dialogs
         private readonly Button clearBrowserDataButton;
         private readonly Label statusLabel;
         private NextTraceApiV4TokenResult pendingResult;
+        private TaskCompletionSource<bool> siteDataClearedTcs;
+        private bool isClosed;
+        private bool webViewStopped;
 
         public NextTraceApiV4TokenDialog()
         {
@@ -177,25 +204,111 @@ namespace OpenTrace.UI.Dialogs
 
             DefaultButton = confirmButton;
             AbortButton = cancelButton;
-            Closed += (sender, e) => tokenWebView.Stop();
+            Closed += (sender, e) =>
+            {
+                isClosed = true;
+                siteDataClearedTcs?.TrySetResult(false);
+                CleanupTokenWebView(dispose: false);
+            };
             tokenWebView.Url = new Uri(TokenPageUrl);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                isClosed = true;
+                siteDataClearedTcs?.TrySetResult(false);
+                CleanupTokenWebView(dispose: true);
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private void CleanupTokenWebView(bool dispose)
+        {
+            if (tokenWebView == null || tokenWebView.IsDisposed)
+            {
+                return;
+            }
+
+            if (!webViewStopped)
+            {
+                webViewStopped = true;
+                tokenWebView.DocumentLoading -= TokenWebView_DocumentLoading;
+                tokenWebView.DocumentLoaded -= TokenWebView_DocumentLoaded;
+                tokenWebView.MessageReceived -= TokenWebView_MessageReceived;
+
+                try
+                {
+                    Task stopScriptTask = tokenWebView.ExecuteScriptAsync(
+                        "if (window.__openTraceV4TokenBridge && window.__openTraceV4TokenBridge.stop) { window.__openTraceV4TokenBridge.stop(); }");
+                    if (stopScriptTask != null)
+                    {
+                        stopScriptTask.ContinueWith(
+                            t => { _ = t.Exception; },
+                            TaskContinuationOptions.OnlyOnFaulted);
+                    }
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    tokenWebView.Stop();
+                }
+                catch
+                {
+                }
+            }
+
+            if (dispose)
+            {
+                try
+                {
+                    tokenWebView.Dispose();
+                }
+                catch
+                {
+                }
+            }
         }
 
         private void TokenWebView_DocumentLoading(object sender, WebViewLoadingEventArgs e)
         {
-            if (!e.IsMainFrame || e.Uri == null)
+            if (isClosed || IsDisposed || !e.IsMainFrame || e.Uri == null)
                 return;
 
-            if (!string.Equals(e.Uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(e.Uri.Host, "api.nxtrace.org", StringComparison.OrdinalIgnoreCase) ||
-                !e.Uri.AbsolutePath.StartsWith("/v4/api-tokens", StringComparison.Ordinal))
+            if (!IsAllowedNavigationUri(e.Uri))
             {
                 e.Cancel = true;
             }
         }
 
+        private static bool IsAllowedNavigationUri(Uri uri)
+        {
+            if (uri == null ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.Equals(uri.Host, "api.nxtrace.org", StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath.StartsWith("/v4/api-tokens", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return string.Equals(uri.Host, "challenges.cloudflare.com", StringComparison.OrdinalIgnoreCase) ||
+                   uri.Host.EndsWith(".challenges.cloudflare.com", StringComparison.OrdinalIgnoreCase);
+        }
+
         private async void TokenWebView_DocumentLoaded(object sender, WebViewLoadedEventArgs e)
         {
+            if (isClosed || IsDisposed || tokenWebView.IsDisposed)
+                return;
+
             if (e.Uri == null ||
                 !string.Equals(e.Uri.Host, "api.nxtrace.org", StringComparison.OrdinalIgnoreCase))
             {
@@ -205,6 +318,8 @@ namespace OpenTrace.UI.Dialogs
             try
             {
                 await tokenWebView.ExecuteScriptAsync(TokenBridgeScript);
+                if (isClosed || IsDisposed || tokenWebView.IsDisposed)
+                    return;
             }
             catch
             {
@@ -215,14 +330,25 @@ namespace OpenTrace.UI.Dialogs
 
         private void TokenWebView_MessageReceived(object sender, WebViewMessageEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(e.Message))
+            if (isClosed || IsDisposed || string.IsNullOrWhiteSpace(e.Message))
                 return;
 
             try
             {
                 JObject message = JObject.Parse(e.Message);
+                string messageType = (string)message["type"];
+                if (string.Equals(
+                    messageType,
+                    "nexttrace-api-v4-site-data-cleared",
+                    StringComparison.Ordinal))
+                {
+                    bool scriptCleared = message["ok"]?.Value<bool>() ?? false;
+                    siteDataClearedTcs?.TrySetResult(scriptCleared);
+                    return;
+                }
+
                 if (!string.Equals(
-                    (string)message["type"],
+                    messageType,
                     "nexttrace-api-v4-token",
                     StringComparison.Ordinal))
                 {
@@ -257,22 +383,42 @@ namespace OpenTrace.UI.Dialogs
 
         private async void ClearBrowserDataButton_Click(object sender, EventArgs e)
         {
+            if (isClosed || IsDisposed || tokenWebView.IsDisposed)
+                return;
+
             pendingResult = null;
             confirmButton.Enabled = false;
             clearBrowserDataButton.Enabled = false;
             statusLabel.Text = Resources.NEXTTRACE_API_V4_CLEARING_BROWSER_DATA;
 
+            var clearTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            siteDataClearedTcs = clearTcs;
+
             bool cleared = false;
             try
             {
                 await tokenWebView.ExecuteScriptAsync(ClearSiteDataScript);
-                cleared = true;
+                Task completed = await Task.WhenAny(clearTcs.Task, Task.Delay(800));
+                if (ReferenceEquals(completed, clearTcs.Task) && clearTcs.Task.Result)
+                {
+                    cleared = true;
+                }
             }
             catch
             {
                 // Native WebView clearing below can still remove HttpOnly
                 // cookies and the HTTP cache when script access is unavailable.
             }
+            finally
+            {
+                if (ReferenceEquals(siteDataClearedTcs, clearTcs))
+                {
+                    siteDataClearedTcs = null;
+                }
+            }
+
+            if (isClosed || IsDisposed || tokenWebView.IsDisposed)
+                return;
 
             try
             {
@@ -282,6 +428,9 @@ namespace OpenTrace.UI.Dialogs
             {
                 // Some Eto backends do not expose their native browser object.
             }
+
+            if (isClosed || IsDisposed || tokenWebView.IsDisposed)
+                return;
 
             statusLabel.Text = cleared
                 ? Resources.NEXTTRACE_API_V4_BROWSER_DATA_CLEARED
@@ -296,7 +445,16 @@ namespace OpenTrace.UI.Dialogs
             }
             catch
             {
-                tokenWebView.Reload();
+                if (!isClosed && !IsDisposed && !tokenWebView.IsDisposed)
+                {
+                    try
+                    {
+                        tokenWebView.Reload();
+                    }
+                    catch
+                    {
+                    }
+                }
             }
         }
 

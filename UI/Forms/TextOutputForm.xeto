@@ -1,13 +1,13 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
 
-<Form
+<Dialog
 	xmlns="http://schema.picoe.ca/eto.forms"
 	xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 	xmlns:resource="clr-namespace:OpenTrace.Properties"
 	Title="{x:Static resource:Resources.APPTITLE}"
 	MinimumSize="600,450"
 	Padding="10"
-	Closing="Form_Closing"
+	Resizable="True"
 	>
 	<TableLayout Spacing="5,5">
 		<TableRow>
@@ -25,4 +25,4 @@
 		</TableLayout>
 	</TableLayout>
 
-</Form>
+</Dialog>
