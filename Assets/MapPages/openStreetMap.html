@@ -17,17 +17,14 @@
             margin: 0;
             padding: 0;
         }
-        [data-theme="dark"] { 
-            #map { 
-                background: #000
-            }
-
-            .leaflet-layer,
-            .leaflet-control-zoom-in,
-            .leaflet-control-zoom-out,
-            .leaflet-control-attribution {
+        [data-theme="dark"] #map {
+            background: #000;
+        }
+        [data-theme="dark"] .leaflet-layer,
+        [data-theme="dark"] .leaflet-control-zoom-in,
+        [data-theme="dark"] .leaflet-control-zoom-out,
+        [data-theme="dark"] .leaflet-control-attribution {
             filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
-            }
         }
     </style>
 </head>
@@ -36,7 +33,7 @@
     <script>
         // 在 HTML 中预先初始化地图，确保 DOM 和 Leaflet 都已准备好
         var osmMap = L.map('map').setView([0, 0], 2);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         }).addTo(osmMap);
         
